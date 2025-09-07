@@ -1,8 +1,9 @@
 'use client';
 
+import type { Vec3 } from '@/types/type';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Brush, Evaluator, SUBTRACTION, } from 'three-bvh-csg';
+import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import { OrbitControls } from 'three-stdlib';
 
 const ThreeScene: React.FC = () => {
@@ -57,85 +58,82 @@ const ThreeScene: React.FC = () => {
     axesHelper.setColors(new THREE.Color(0xff0000), new THREE.Color(0x0000ff), new THREE.Color(0x00ff00)); // X:赤, Y:青, Z:緑
     scene.add(axesHelper);
 
-    // グリッドの追加（中心線は手動で色付け）
+    // グリッドの追加
     const gridHelper = new THREE.GridHelper(10, 10, 0x444444, 0x444444);
     scene.add(gridHelper);
-
-    // 軸に合わせた色付き中心線の追加
-    const centerLineMaterialX = new THREE.LineBasicMaterial({ color: 0xff0000 }); // X軸は赤
-    const centerLineGeometryX = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-5, 0, 0),
-        new THREE.Vector3(5, 0, 0),
-    ]);
-    const centerLineX = new THREE.Line(centerLineGeometryX, centerLineMaterialX);
-    scene.add(centerLineX);
-
-    const centerLineMaterialZ = new THREE.LineBasicMaterial({ color: 0x00ff00 }); // Z軸は緑
-    const centerLineGeometryZ = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, -5),
-        new THREE.Vector3(0, 0, 5),
-    ]);
-    const centerLineZ = new THREE.Line(centerLineGeometryZ, centerLineMaterialZ);
-    scene.add(centerLineZ);
 
     // ボックスジオメトリの作成
     const boxGeometry = new THREE.BoxGeometry(4, 4, 4);
     const boxMaterial = new THREE.MeshLambertMaterial({ color: 0x00ff88 });
 
-    // 切断面の作成（傾斜）
-    const planeGeometry = new THREE.PlaneGeometry(8, 8);
-    const planeMaterial = new THREE.MeshLambertMaterial({ 
-      color: 0xff4444, 
+
+    // 任意の2点を定義
+    const point1: Vec3 = [-3, 1, 2];
+    const point2: Vec3 = [3, 3, -2];
+
+    const p1Vec = new THREE.Vector3(...point1);
+    const p2Vec = new THREE.Vector3(...point2);
+
+    // 2点を結ぶ直線を可視化
+    const lineGeometry = new THREE.BufferGeometry().setFromPoints([p1Vec, p2Vec]);
+    const lineMaterial = new THREE.LineBasicMaterial({ color: 0xffff00 });
+    const line = new THREE.Line(lineGeometry, lineMaterial);
+    scene.add(line);
+
+    // 切断面を定義
+    const planeGeometry = new THREE.PlaneGeometry(12, 12);
+    const planeMaterial = new THREE.MeshLambertMaterial({
+      color: 0xff4444,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.5
+      opacity: 0.5,
     });
-
-    // 切断面の位置と回転
     const cuttingPlane = new THREE.Mesh(planeGeometry, planeMaterial);
-    cuttingPlane.rotation.x = Math.PI / 6; // 30度
-    cuttingPlane.position.set(0, 5, 0);
+
+    // 2点の中点を計算
+    const midPoint = new THREE.Vector3().addVectors(p1Vec, p2Vec).multiplyScalar(0.5);
+    
+    // 2点間の方向ベクトル
+    const direction = new THREE.Vector3().subVectors(p2Vec, p1Vec).normalize();
+    
+    // 平面の法線ベクトルを計算 (Y軸と方向ベクトルの外積)
+    const up = new THREE.Vector3(0, 1, 0);
+    const normalVector = new THREE.Vector3().crossVectors(direction, up).normalize();
+
+    // もし法線ベクトルがゼロベクトルになった場合（直線がY軸に平行な場合）、別のベクトル（例：Z軸）で再計算
+    if (normalVector.lengthSq() === 0) {
+      const forward = new THREE.Vector3(0, 0, 1);
+      normalVector.crossVectors(direction, forward).normalize();
+    }
+
+    // 切断面の位置と向きを設定
+    cuttingPlane.position.copy(midPoint);
+    cuttingPlane.lookAt(midPoint.clone().add(normalVector));
     scene.add(cuttingPlane);
 
     // 法線ベクトルの可視化
-    const normalVector = new THREE.Vector3();
-    cuttingPlane.getWorldDirection(normalVector);
-    normalVector.negate(); // 平面から「上」を向くように反転
-
-    const arrowHelper = new THREE.ArrowHelper(
-      normalVector,
-      cuttingPlane.position,
-      3,
-      0xffff00,
-      1,
-      0.5
-    );
+    const arrowHelper = new THREE.ArrowHelper(normalVector, midPoint, 3, 0xffff00, 1, 0.5);
     scene.add(arrowHelper);
 
     // CSG操作
     const evaluator = new Evaluator();
-    
-    // ジオメトリからブラシを作成
     const boxBrush = new Brush(boxGeometry);
     boxBrush.position.set(0, 2, 0); // ボックスの底面がy=0になるように位置を設定
     boxBrush.updateMatrixWorld();
 
-    // 大きなボックスを使用して切断ボリュームを作成
-    const cuttingBoxSize = 20; // スライス対象より十分に大きいサイズ
+    const cuttingBoxSize = 20;
     const cuttingBoxGeometry = new THREE.BoxGeometry(cuttingBoxSize, cuttingBoxSize, cuttingBoxSize);
     const cuttingBrush = new Brush(cuttingBoxGeometry);
-    
-    // 切断ブラシを回転させて切断面に合わせる
+
+    // 切断ブラシを切断面に合わせる
     cuttingBrush.rotation.copy(cuttingPlane.rotation);
     cuttingBrush.position.copy(cuttingPlane.position);
     
     // 切断ブラシを平面の法線ベクトルに沿ってサイズの半分だけ移動
-    // これにより、cuttingBrushの「片面」がcuttingPlaneと正確に一致します。
     cuttingBrush.position.addScaledVector(normalVector, cuttingBoxSize / 2);
-    
     cuttingBrush.updateMatrixWorld();
 
-    // 減算を実行（ボックスから切断ボリュームを削除）
+    // 減算を実行
     const result = evaluator.evaluate(boxBrush, cuttingBrush, SUBTRACTION);
     result.material = boxMaterial;
     result.castShadow = true;
@@ -149,10 +147,7 @@ const ThreeScene: React.FC = () => {
     // アニメーションループ
     const animate = () => {
       requestAnimationFrame(animate);
-      
-      // スムーズなダンピングのためにコントロールを更新
       orbitControls.update();
-      
       renderer.render(scene, cam);
     };
 
@@ -196,25 +191,25 @@ const ThreeScene: React.FC = () => {
           onClick={() => setCameraView([8, 6, 8])}
           className="px-3 py-2 bg-blue-500 text-white rounded hover:bg-blue-600 text-sm"
         >
-          Front View
+          Default View
         </button>
         <button
-          onClick={() => setCameraView([10, 0, 0])}
+          onClick={() => setCameraView([10, 2, 0])}
           className="px-3 py-2 bg-red-500 text-white rounded hover:bg-red-600 text-sm"
         >
-          Side View
+          Side View (X)
         </button>
         <button
           onClick={() => setCameraView([0, 10, 0])}
           className="px-3 py-2 bg-blue-500 text-white rounded hover:bg-blue-600 text-sm"
         >
-          Top View
+          Top View (Y)
         </button>
         <button
-          onClick={() => setCameraView([0, 0, 10])}
+          onClick={() => setCameraView([0, 2, 10])}
           className="px-3 py-2 bg-green-500 text-white rounded hover:bg-green-600 text-sm"
         >
-          Front Z
+          Front View (Z)
         </button>
       </div>
 
