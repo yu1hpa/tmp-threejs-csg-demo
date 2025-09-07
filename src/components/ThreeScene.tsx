@@ -67,9 +67,9 @@ const ThreeScene: React.FC = () => {
     const boxMaterial = new THREE.MeshLambertMaterial({ color: 0x00ff88 });
 
 
-    // 任意の2点を定義
-    const point1: Vec3 = [-3, 1, 2];
-    const point2: Vec3 = [3, 3, -2];
+    // 任意の2点を定義 (Y=0平面上)
+    const point1: Vec3 = [-3, 0, 0];
+    const point2: Vec3 = [3, 0, -4];
 
     const p1Vec = new THREE.Vector3(...point1);
     const p2Vec = new THREE.Vector3(...point2);
@@ -82,6 +82,9 @@ const ThreeScene: React.FC = () => {
 
     // 切断面を定義
     const planeGeometry = new THREE.PlaneGeometry(12, 12);
+    // ジオメトリの原点を、中心から底辺の中央に移動させる
+    planeGeometry.translate(0, planeGeometry.parameters.height / 2, 0);
+
     const planeMaterial = new THREE.MeshLambertMaterial({
       color: 0xff4444,
       side: THREE.DoubleSide,
@@ -93,26 +96,35 @@ const ThreeScene: React.FC = () => {
     // 2点の中点を計算
     const midPoint = new THREE.Vector3().addVectors(p1Vec, p2Vec).multiplyScalar(0.5);
     
-    // 2点間の方向ベクトル
-    const direction = new THREE.Vector3().subVectors(p2Vec, p1Vec).normalize();
+    // 2点間の方向ベクトル（回転軸になる）
+    const axis = new THREE.Vector3().subVectors(p2Vec, p1Vec).normalize();
     
-    // 平面の法線ベクトルを計算 (Y軸と方向ベクトルの外積)
+    // まず、線分に垂直な平面の法線ベクトルを計算
     const up = new THREE.Vector3(0, 1, 0);
-    const normalVector = new THREE.Vector3().crossVectors(direction, up).normalize();
-
-    // もし法線ベクトルがゼロベクトルになった場合（直線がY軸に平行な場合）、別のベクトル（例：Z軸）で再計算
-    if (normalVector.lengthSq() === 0) {
+    const initialNormal = new THREE.Vector3().crossVectors(axis, up).normalize();
+    if (initialNormal.lengthSq() === 0) {
       const forward = new THREE.Vector3(0, 0, 1);
-      normalVector.crossVectors(direction, forward).normalize();
+      initialNormal.crossVectors(axis, forward).normalize();
     }
 
-    // 切断面の位置と向きを設定
+    // 切断面の位置を線分の中点に設定（ジオメトリをtranslateしたので、これで底辺が一致する）
     cuttingPlane.position.copy(midPoint);
-    cuttingPlane.lookAt(midPoint.clone().add(normalVector));
+    // 初期向きを設定
+    cuttingPlane.lookAt(midPoint.clone().add(initialNormal));
+
+    // 線分を軸として30度傾ける
+    const angle = Math.PI / 6; // 30度
+    const quaternion = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+    cuttingPlane.applyQuaternion(quaternion);
     scene.add(cuttingPlane);
 
-    // 法線ベクトルの可視化
-    const arrowHelper = new THREE.ArrowHelper(normalVector, midPoint, 3, 0xffff00, 1, 0.5);
+    // 回転後の最終的な法線ベクトルを取得
+    const finalNormal = new THREE.Vector3();
+    cuttingPlane.getWorldDirection(finalNormal);
+    finalNormal.negate(); // 平面の表から裏を向いているため反転
+
+    // 法線ベクトルの可視化（矢印の始点も平面の底辺＝線分の中点に合わせる）
+    const arrowHelper = new THREE.ArrowHelper(finalNormal, midPoint, 3, 0xffff00, 1, 0.5);
     scene.add(arrowHelper);
 
     // CSG操作
@@ -125,12 +137,12 @@ const ThreeScene: React.FC = () => {
     const cuttingBoxGeometry = new THREE.BoxGeometry(cuttingBoxSize, cuttingBoxSize, cuttingBoxSize);
     const cuttingBrush = new Brush(cuttingBoxGeometry);
 
-    // 切断ブラシを切断面に合わせる
+    // 切断ブラシを「傾けた後」の切断面に合わせる
     cuttingBrush.rotation.copy(cuttingPlane.rotation);
     cuttingBrush.position.copy(cuttingPlane.position);
     
     // 切断ブラシを平面の法線ベクトルに沿ってサイズの半分だけ移動
-    cuttingBrush.position.addScaledVector(normalVector, cuttingBoxSize / 2);
+    cuttingBrush.position.addScaledVector(finalNormal, cuttingBoxSize / 2);
     cuttingBrush.updateMatrixWorld();
 
     // 減算を実行
